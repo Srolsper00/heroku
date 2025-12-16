@@ -68,9 +68,73 @@ jobs:
         uses: docker/metadata-action@96383f45573cb7f253c731d3b3ab81c87ef81934 # v5.0.0
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          export: {{API_KEY="f4 27 5c a9 c3 7c 47 f4 fa a6 a7 b0 59 97 aa dd 35 26 17 e3}}"
+export API_ENDPOINT:{{"http://127.0.0.1:9180/apisix/admin/routes}}"
 
+docker buildx build --tag apisix-puppet:latest .
+
+ 
       # Build and push Docker image with Buildx (don't push on PR)
       # https://github.com/docker/build-push-action
+      $api_key      = $::env(API_KEY)
+$api_endpoint = $::env(API_ENDPOINT)
+
+fail("API_KEY environment variable is not set") if $api_key == ""
+fail("API_ENDPOINT environment variable is not set") if $api_endpoint == ""
+
+$performance_ids = [1,2,3]
+
+$performance_ids.each |$id| {
+  
+  $payload = {
+    'id'      => "request-validation-route-${id}",
+    'uri'     => "/post-${id}",
+    'plugins' => {
+      'request-validation' => {
+        'header_schema' => {
+          'type'     => 'object',
+          'required' => ['Content-Type'],
+          'properties' => {
+            'Content-Type' => {
+              'type'    => 'string',
+              'pattern' => '^application/json$',
+            },
+          },
+        },
+        'body_schema' => {
+          'type'     => 'object',
+          'required' => ['required_payload'],
+          'properties' => {
+            'required_payload' => {'type' => 'string'},
+            'boolean_payload'  => {'type' => 'boolean'},
+            'array_payload'    => {
+              'type'        => 'array',
+              'items'       => {'type' => 'integer', 'minimum' => 200, 'maximum' => 599},
+              'uniqueItems' => true,
+              'default'     => [200],
+            },
+          },
+        },
+        'rejected_code' => 403,
+        'rejected_msg'  => "Request header validation failed.",
+      },
+    },
+    'upstream' => {
+      'type'  => 'roundrobin',
+      'nodes' => {'httpbin.org:80' => 1},
+    },
+  }
+
+  $payload_json = inline_epp('<%= @payload.to_json %>', {'payload' => $payload})
+
+  notify { "Configuring route ${id}": }
+
+  exec { "configure_request_validation_route_${id}":
+    command => "curl -s X PUT ${api_endpoint} -H 'X-API-KEY: ${api_key}' -H 'Content-Type: application/json' -d '${payload_json}' | tee /tmp/apix_log_${id}.json",
+    path    => ['/bin', '/usr/bin'],
+    unless  => "curl -s -X GET ${api_endpoint}/request-validation-route-${id} -H 'X-API-KEY: ${api_key}' | grep request-validation-route-${id}",
+  }
+}
       - name: Build and push Docker image
         id: build-and-push
         uses: docker/build-push-action@0565240e2d4ab88bba5387d719585280857ece09 # v5.0.0
