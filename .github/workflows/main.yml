@@ -1,0 +1,45 @@
+name: Validate Hex Blobs and Produce Certificate Report
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'blobs/**'
+      - 'tools/**'
+      - '.github/workflows/validate-hex-blobs.yml'
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.10'
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install cryptography pyopenssl
+
+    - name: List incoming blobs
+      run: |
+        echo "Blobs directory:"
+        ls -la blobs || true
+
+    - name: Run batch validator
+      env:
+        CA_CHAIN: ${{ secrets.CA_CHAIN || '' }}
+      run: |
+        chmod +x tools/ci_helpers/run_checks.sh
+        ./tools/ci_helpers/run_checks.sh
+
+    - name: Upload report artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: certificate-validation-report
+        path: reports/*.json
